@@ -36,6 +36,7 @@ paint
 pay
 pick
 play
+practise
 print
 put
 read
