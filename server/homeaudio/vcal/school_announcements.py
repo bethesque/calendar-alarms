@@ -60,7 +60,6 @@ def build_text(school_events: list[CalendarEvent], weather_forecasts: list[Weath
         sentences.append(IF_YOU_WANT)
         sentences.append(NOT_THE_BOSS)
 
-    logger.info(f"Generated school announcement: {" ".join(sentences)}")
     return sentences
 
 def _datestamp() -> str:
@@ -99,6 +98,7 @@ def _announcement_due(base_time: datetime, window: int, schedule: SchoolAnnounce
 
 def _create_audio_file_for_calendar_days(base_time: datetime, events: list[CalendarEvent], weather_forecasts: list[WeatherForecast], tld: str, speed: float, settings: SchoolAnnouncementsSettings | None = None) -> str | None:
     sentences = _build_school_announcements_text(events, weather_forecasts, settings)
+    logger.info(f"Generated school announcement: {" ".join(sentences)}")
     return build_audio_file(sentences, tld, speed)
 
 def _build_school_announcements_text(events: list[CalendarEvent], weather_forecasts: list[WeatherForecast], settings: SchoolAnnouncementsSettings | None = None, rand = random.random) -> list[str]:

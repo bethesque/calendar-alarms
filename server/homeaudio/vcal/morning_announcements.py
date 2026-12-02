@@ -28,10 +28,7 @@ class TextBuilder:
 
     def get_morning_announcements_text(self) -> list[str]:
         try:
-            sentences = self._build_sentences()
-
-            logger.info(f"Generated daily summary announcement: {" ".join(sentences)}")
-            return sentences
+            return self._build_sentences()
         except MissingCalendarDataException:
             return [NO_CALENDAR_DATA]
 
@@ -168,6 +165,7 @@ def _excluded_calendar_ids(calendars: list[CalendarSetting]) -> set[str]:
 
 def _create_audio_file_for_calendar_days(base_time: datetime, calendar_days: CalendarDayList, tld: str, speed: float, settings: MorningAnnouncementsSettings | None = None, calendars: list[CalendarSetting] | None = None) -> str:
     text = _build_morning_announcements_text(base_time, calendar_days, settings, calendars)
+    logger.info(f"Generated daily summary announcement: {text}")
     return build_audio_file(text, tld, speed, _get_background_music_file(base_time))
 
 def _build_morning_announcements_text(base_time, calendar_days, settings, calendars) -> list[str]:
