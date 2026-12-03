@@ -13,11 +13,13 @@ from homeaudio.audio.snapserver import Client, Snapserver
 logger = logging.getLogger(__name__)
 
 def play_tts_announcement(request: TtsAnnouncementRequest):
+    logger.info(f"Playing TTS announcement '{request.message}' for players {request.player_names}")
     sound_effect_selector = SoundEffectSelector(HousieTalkieSettings().sound_effect_probability)
     playable_request = PlayableRequestBuilder(sound_effect_selector).build_playable_request_for_tts_announcement(request)
     _play_audio_files(playable_request)
 
 def play_voice_announcement(request: VoiceAnnouncementRequest):
+    logger.info(f"Playing voice recording announcement '{request.audio_file}' for players {request.player_names}")
     sound_effect_selector = SoundEffectSelector(HousieTalkieSettings().sound_effect_probability)
     playable_request = PlayableRequestBuilder(sound_effect_selector).build_playable_request_for_voice_announcement(request)
     _play_audio_files(playable_request)
