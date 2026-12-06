@@ -1,11 +1,13 @@
 import json
 from urllib import request, error
 
+TOGGLE_PAUSE_PLAY_PATH = "/api/webhook/media_player_toggle_pause_play"
+
 """
 Calls a webhook on Home Assistant to toggle between pause and play for the given player.
 """
 def toggle_pause_play(home_assistant_url, player):
-    url = f"{home_assistant_url}/api/webhook/media_player_toggle_pause_play"
+    url = f"{home_assistant_url}{TOGGLE_PAUSE_PLAY_PATH}"
 
     data = json.dumps({
         "player": player,

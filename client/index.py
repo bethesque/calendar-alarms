@@ -23,6 +23,7 @@ from pydantic_settings import BaseSettings
 import yaml
 
 STATIC_DIR = Path(__file__).parent / "static"
+REPORT_BATTERY_LEVEL_PATH ="/api/webhook/report-flic-button-battery-level"
 
 http.client.HTTPConnection.debuglevel = int(os.getenv("HTTP_LOG_LEVEL", "0") or 0)  # 0: disabled, 1: enabled
 logger = logging.getLogger(__name__)
@@ -62,47 +63,42 @@ class Config(BaseSettings):
             "hostname" : self.hostname
         }
 
-def toggle(audio_config, params = None):
-    with muted_alsa():
-        is_snap_playing, client_id = _is_snapclient_playing(audio_config)
-        if is_snap_playing:
-            _mute_snapclient(audio_config, client_id)
-        else:
-            _toggle_music_assistant_player(audio_config)
-    _report_battery_level(audio_config, params) if params else None
-
-
-def stop(audio_config, params = None):
-    with muted_alsa():
-        _, client_id = get_playing_status(audio_config["snapserver_url"], audio_config["hostname"])
-        _mute_snapclient(audio_config, client_id)
-        _pause_music_assistant_player(audio_config)
-    _report_battery_level(audio_config, params)
-
-def _report_battery_level(audio_config, params):
-
+def toggle(audio_config, button_headers = None):
     try:
-        button_battery_level = float(params["button_battery_level"])
-        logger.info(f"Reporting battery level {button_battery_level} to Home Assistant")
-        url = f"{audio_config["home_assistant_url"]}/api/webhook/{audio_config["hostname"]}-flic-button-battery-level"
-        try:
-            response = requests.post(
-                url,
-                json={ "value": button_battery_level },
-                timeout=10,
+        with muted_alsa():
+            is_snap_playing, client_id = _is_snapclient_playing(audio_config)
+            if is_snap_playing:
+                _mute_snapclient(audio_config, client_id)
+            else:
+                _toggle_music_assistant_player(audio_config)
+    finally:
+        _report_battery_level(audio_config, button_headers) if button_headers else None
+
+
+def stop(audio_config, button_headers = None):
+    try:
+        with muted_alsa():
+            _, client_id = get_playing_status(audio_config["snapserver_url"], audio_config["hostname"])
+            _mute_snapclient(audio_config, client_id)
+            _pause_music_assistant_player(audio_config)
+    finally:
+        _report_battery_level(audio_config, button_headers) if button_headers else None
+
+def _report_battery_level(audio_config, button_headers):
+    url = f"{audio_config["home_assistant_url"]}{REPORT_BATTERY_LEVEL_PATH}"
+    logger.info(f"Reporting button headers {button_headers} to Home Assistant at {url}")
+    try:
+        response = requests.post(url, headers=button_headers, timeout=10)
+
+        if not response.ok:
+            logger.error(
+                "Failed to update battery level: HTTP %s - %s",
+                response.status_code,
+                response.text,
             )
 
-            if not response.ok:
-                logger.error(
-                    "Failed to update battery level: HTTP %s - %s",
-                    response.status_code,
-                    response.text,
-                )
-
-        except requests.RequestException:
-            logger.exception("Error sending battery level update")
-    except (ValueError, TypeError):
-        logger.info(f"Button battery level '{params["button_battery_level"]}' from headers is not a number, not reporting to Home Assistant")
+    except requests.RequestException:
+        logger.exception("Error sending battery level update")
 
 
 def _is_snapclient_playing(audio_config) -> tuple[bool, str | None]:
@@ -164,9 +160,9 @@ def muted_alsa():
             logger.exception("Exception unmuting volume using amixer")
 
 
-def run_in_background(target, audio_config, params):
+def run_in_background(target, audio_config, button_headers):
     """Fire-and-forget execution, mirroring the original daemon-thread behaviour."""
-    threading.Thread(target=target, args=(audio_config, params), daemon=True).start()
+    threading.Thread(target=target, args=(audio_config, button_headers), daemon=True).start()
 
 
 def _get_status_body(audio_config: dict) -> dict:
@@ -200,6 +196,10 @@ def _get_status_body(audio_config: dict) -> dict:
         "amixer": {"volume": amixer_volume}
     }
 
+def _button_headers(request: Request) -> dict:
+    return {name: value for name, value in request.headers.items() if name.lower().startswith("button-")}
+
+
 class AudioServer:
     def __init__(self, audio_config: dict):
         self.audio_config = audio_config
@@ -214,14 +214,14 @@ class AudioServer:
         self.app.add_api_route("/audio", self.control_page, methods=["GET"])
 
 
-    def _run_exclusive(self, background_tasks: BackgroundTasks, target, params):
+    def _run_exclusive(self, background_tasks: BackgroundTasks, target, button_headers):
         """Try to claim the lock; if busy, signal the caller to reject the request."""
         if not self._operation_lock.acquire(blocking=False):
             return False
 
         def _run_and_release():
             try:
-                target(self.audio_config, params)
+                target(self.audio_config, button_headers)
             finally:
                 self._operation_lock.release()
 
@@ -240,15 +240,13 @@ class AudioServer:
             return PlainTextResponse("error", status_code=500)
 
     async def audio_toggle(self, background_tasks: BackgroundTasks, request: Request):
-        button_battery_level = request.headers.get('button-battery-level', None)
-        started = self._run_exclusive(background_tasks, toggle, {"button_battery_level": button_battery_level})
+        started = self._run_exclusive(background_tasks, toggle, _button_headers(request))
         if not started:
             return Response(content="Busy: another operation is in progress\n", status_code=409, media_type="text/plain")
         return Response(content="Toggling audio\n", status_code=202, media_type="text/plain")
 
     async def audio_stop(self, background_tasks: BackgroundTasks, request: Request):
-        button_battery_level = request.headers.get('button-battery-level', None)
-        started = self._run_exclusive(background_tasks, stop, {"button_battery_level": button_battery_level})
+        started = self._run_exclusive(background_tasks, stop, _button_headers(request))
         if not started:
             return Response(content="Busy: another operation is in progress\n", status_code=409, media_type="text/plain")
         return Response(content="Stopping audio\n", status_code=202, media_type="text/plain")
