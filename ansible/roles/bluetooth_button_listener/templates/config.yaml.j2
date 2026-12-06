@@ -1,8 +1,12 @@
-button_mac_address: "7C:C6:B6:91:D9:A2"
-single_click_endpoint: "{{ calendar_alarms_server_url }}/alarm/mute/area-of/officepi"
-double_click_endpoint: "{{ calendar_alarms_server_url }}/announce?message=Ack&players=travcal&players=officepi&players=bethmob"
+buttons:
+  - mac_address: "7C:C6:B6:91:D9:A2"
+    single_click_endpoint: "{{ calendar_alarms_server_url }}/alarm/mute/area-of/officepi"
+    double_click_endpoint: "{{ calendar_alarms_server_url }}/announce?message=Ack&players=travcal&players=officepi&players=bethmob"
+    battery_level_report_url: "{{ home_assistant_url }}/api/webhook/officepi-shelly-button-battery-level"
+  - mac_address: "7C:C6:B6:71:91:AF"
+    single_click_endpoint: "{{ home_assistant_url }}/api/webhook/miller_fed
+    battery_level_report_url: "{{ home_assistant_url }}/api/webhook/outside-shelly-button-battery-level"
 log_level: debug
 bleak_log_level: warning
 http_log_level: 0
 capture_path: "{{ bbl_root }}/payloads.jsonl"
-hass_url: "{{ home_assistant_url }}"

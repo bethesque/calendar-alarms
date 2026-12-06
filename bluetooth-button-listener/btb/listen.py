@@ -4,26 +4,25 @@ import logging
 import requests
 import argparse
 import json
-import socket
 from functools import partial
 import http.client
 from dataclasses import dataclass
 from bleak import BleakScanner
 import yaml
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings
 
 # Think this is the same for all Shelly Blu 1 buttons
 DEFAULT_SERVICE_UUID = "0000fcd2-0000-1000-8000-00805f9b34fb"
 
 LOCKOUT = 2  # Number of seconds, ignore rest of a click-event burst
-last_trigger_time = 0
+last_trigger_times = {}
 
 # Telemetry-only broadcasts (no button object) arrive in bursts of ~30
 # near-identical packets every few hours. Battery level barely moves
 # between bursts, so we rate-limit how often we actually log it.
 TELEMETRY_LOG_LOCKOUT = 60  # seconds
-last_telemetry_log_time = 0
+last_telemetry_log_times = {}
 
 SHELLY_BLU1_OBJECT_ID = 0x3A  # BTHome object ID for Shelly BLU1 button event
 PACKET_ID = 0x00
@@ -49,17 +48,13 @@ OBJECTS = [
 
 BTHOME_OBJECT_LENGTHS = {obj.id: obj for obj in OBJECTS}
 
-class Configuration(BaseSettings):
-    button_mac_address: str
+class ButtonConfiguration(BaseModel):
+    mac_address: str
     service_uuid: str = Field(default=DEFAULT_SERVICE_UUID)
     single_click_endpoint: str | None = None
     double_click_endpoint: str | None = None
     long_click_endpoint: str | None = None
-    capture_path: str | None = None
-    hass_url: str | None = None
-    log_level: str = Field(default="info")
-    bleak_log_level: str = Field(default="info")
-    http_log_level: int = Field(default=0)
+    battery_level_report_url: str | None = None
 
     @property
     def endpoints(self) -> dict:
@@ -72,8 +67,19 @@ class Configuration(BaseSettings):
     @model_validator(mode="after")
     def _require_an_endpoint(self):
         if all(value is None for value in self.endpoints.values()):
-            raise ValueError("At least one of single_click_endpoint, double_click_endpoint or long_click_endpoint is required")
+            raise ValueError(f"Button {self.mac_address} requires at least one of single_click_endpoint, double_click_endpoint or long_click_endpoint")
         return self
+
+
+class Configuration(BaseSettings):
+    buttons: list[ButtonConfiguration] = Field(min_length=1)
+    capture_path: str | None = None
+    log_level: str = Field(default="info")
+    bleak_log_level: str = Field(default="info")
+    http_log_level: int = Field(default=0)
+
+    def button_for(self, mac_address: str) -> ButtonConfiguration | None:
+        return next((b for b in self.buttons if b.mac_address == mac_address), None)
 
 def parse_bthome(payload):
     """
@@ -167,11 +173,10 @@ def _capture_payload(path, device, advertisement_data, payload):
     except Exception:
         logging.exception(f"Failed to write payload capture to {path}")
 
-def _report_battery_level(level, hass_url):
+def _report_battery_level(level, url):
     try:
         button_battery_level = float(level)
-        logging.info(f"Reporting battery level {button_battery_level} to Home Assistant")
-        url = f"{hass_url}/api/webhook/{socket.gethostname()}-shelly-button-battery-level"
+        logging.info(f"Reporting battery level {button_battery_level} to {url}")
         try:
             response = requests.post(
                 url,
@@ -192,10 +197,10 @@ def _report_battery_level(level, hass_url):
         logging.info(f"Button battery level '{level}' is not a number, not reporting to Home Assistant")
 
 def callback(config: Configuration, device, advertisement_data):
-    global last_trigger_time, last_telemetry_log_time
 
     # 1. MAC address check — cheapest, filters out all other devices
-    if device.address != config.button_mac_address:
+    button = config.button_for(device.address)
+    if button is None:
         return
 
     # 2. Name sanity check
@@ -205,10 +210,10 @@ def callback(config: Configuration, device, advertisement_data):
 
     # 3. Service UUID check
     sd = advertisement_data.service_data
-    if config.service_uuid not in sd:
+    if button.service_uuid not in sd:
         return
 
-    payload = sd[config.service_uuid]
+    payload = sd[button.service_uuid]
 
     if config.capture_path:
         _capture_payload(config.capture_path, device, advertisement_data, payload)
@@ -233,29 +238,29 @@ def callback(config: Configuration, device, advertisement_data):
         # since these arrive in bursts of ~30 near-identical packets
         # every few hours and battery barely moves between bursts.
         now = time.time()
-        if battery is not None and now - last_telemetry_log_time >= TELEMETRY_LOG_LOCKOUT:
-            last_telemetry_log_time = now
+        if battery is not None and now - last_telemetry_log_times.get(device.address, 0) >= TELEMETRY_LOG_LOCKOUT:
+            last_telemetry_log_times[device.address] = now
             logging.info(
                 f"Telemetry from {device.address} ({device.name}) | "
                 f"RSSI: {advertisement_data.rssi} | Battery: {battery}%"
             )
-            if config.hass_url:
-                _report_battery_level(battery, config.hass_url)
+            if button.battery_level_report_url:
+                _report_battery_level(battery, button.battery_level_report_url)
         return
 
     # 6. Click lockout — a button object is present (either a real click
     #    or an idle "no click" beacon). Bail early on repeats within the
     #    window before doing anything further.
     now = time.time()
-    if now - last_trigger_time < LOCKOUT:
+    if now - last_trigger_times.get(device.address, 0) < LOCKOUT:
         return
 
     # 8. Validate event value is one we recognise
-    if event not in config.endpoints:
+    if event not in button.endpoints:
         logging.warning(f"Unknown event value: {event}, ignoring")
         return
 
-    last_trigger_time = now
+    last_trigger_times[device.address] = now
 
     logging.info(
         f"Packet from {device.address} ({device.name}) | "
@@ -264,7 +269,7 @@ def callback(config: Configuration, device, advertisement_data):
         f"Battery: {battery} | "
         f"Event: {event}"
     )
-    trigger(event, config.endpoints)
+    trigger(event, button.endpoints)
 
 
 def parse_arguments():
@@ -295,7 +300,8 @@ async def main():
     configure_logging(config)
 
     callback_partial = partial(callback, config)
-    logging.info(f"Listening for button {config.button_mac_address} with service {config.service_uuid}, endpoints: {config.endpoints}")
+    for button in config.buttons:
+        logging.info(f"Listening for button {button.mac_address} with service {button.service_uuid}, endpoints: {button.endpoints}")
     if config.capture_path:
         logging.info(f"Capturing raw payloads to {config.capture_path}")
 

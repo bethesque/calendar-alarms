@@ -27,12 +27,11 @@ Two ways to use this file:
 
 import sys
 import json
-import socket
 
 import pytest
 
 import btb.listen as bbl
-from btb.listen import extract_button_event, parse_bthome, callback, DEFAULT_SERVICE_UUID, Configuration
+from btb.listen import extract_button_event, parse_bthome, callback, DEFAULT_SERVICE_UUID, Configuration, ButtonConfiguration
 
 
 class FakeDevice:
@@ -148,15 +147,19 @@ def test_multiple_button_objects_last_one_wins():
 MAC = "AA:BB:CC:DD:EE:FF"
 SERVICE_UUID = DEFAULT_SERVICE_UUID
 ENDPOINTS = {1: "http://example/single", 2: "http://example/double", 4: "http://example/long"}
-HASS_URL = "http://homeassistant.local"
+BATTERY_LEVEL_REPORT_URL = "http://example/battery"
 
 CONFIG = Configuration(
-    service_uuid=SERVICE_UUID,
-    single_click_endpoint=ENDPOINTS[1],
-    double_click_endpoint=ENDPOINTS[2],
-    long_click_endpoint=ENDPOINTS[4],
-    hass_url=HASS_URL,
-    button_mac_address=MAC,
+    buttons=[
+        ButtonConfiguration(
+            mac_address=MAC,
+            service_uuid=SERVICE_UUID,
+            single_click_endpoint=ENDPOINTS[1],
+            double_click_endpoint=ENDPOINTS[2],
+            long_click_endpoint=ENDPOINTS[4],
+            battery_level_report_url=BATTERY_LEVEL_REPORT_URL,
+        )
+    ],
     capture_path=None
 )
 
@@ -168,8 +171,8 @@ def reset_lockout_state():
     without a reset, whichever test runs first "uses up" the lockout window
     for every test after it. Reset before each test for isolation.
     """
-    bbl.last_trigger_time = 0
-    bbl.last_telemetry_log_time = 0
+    bbl.last_trigger_times.clear()
+    bbl.last_telemetry_log_times.clear()
     yield
 
 
@@ -222,8 +225,29 @@ def test_telemetry_only_payload_reports_battery_level(caplog, monkeypatch):
     callback(CONFIG, device, ad)
 
     assert len(calls) == 1
-    assert calls[0][0][0] == f"http://homeassistant.local/api/webhook/{socket.gethostname()}-shelly-button-battery-level"
+    assert calls[0][0][0] == BATTERY_LEVEL_REPORT_URL
     assert calls[0][1]["json"] == { "value": 100.0 }
+
+
+def test_telemetry_does_not_report_battery_level_without_url(monkeypatch):
+    config = Configuration(
+        buttons=[ButtonConfiguration(mac_address=MAC, single_click_endpoint="http://example/single")]
+    )
+    calls = []
+    monkeypatch.setattr(
+        bbl, "requests",
+        type(
+            "FakeRequests",
+            (),
+            {
+                "RequestException": Exception,
+                "post": staticmethod(lambda *a, **k: calls.append((a, k)) or type("R", (), {"status_code": 200})())
+            })()
+    )
+
+    callback(config, FakeDevice(MAC, "SBBT-002C"), make_advertisement("44009c0164f00102f100120001"))
+
+    assert calls == []
 
 
 def test_telemetry_logging_is_rate_limited(caplog, monkeypatch):
@@ -283,6 +307,28 @@ def test_real_click_still_triggers_not_logged_as_telemetry(caplog, monkeypatch):
     assert not any("Telemetry" in m for m in messages)
     assert len(calls) == 1
     assert calls[0][0][0] == "http://example/single"
+
+
+def test_each_button_triggers_its_own_endpoints(monkeypatch):
+    other_mac = "11:22:33:44:55:66"
+    config = Configuration(
+        buttons=[
+            ButtonConfiguration(mac_address=MAC, single_click_endpoint="http://example/first"),
+            ButtonConfiguration(mac_address=other_mac, single_click_endpoint="http://example/second"),
+        ]
+    )
+    calls = []
+    monkeypatch.setattr(
+        bbl, "requests",
+        type("FakeRequests", (), {"post": staticmethod(lambda *a, **k: calls.append((a, k)) or type("R", (), {"status_code": 200})())})()
+    )
+    ad = make_advertisement("4400e301643a01")
+
+    callback(config, FakeDevice(MAC, "SBBT-002C"), ad)
+    callback(config, FakeDevice(other_mac, "SBBT-002C"), ad)
+    callback(config, FakeDevice("99:99:99:99:99:99", "SBBT-002C"), ad)
+
+    assert [c[0][0] for c in calls] == ["http://example/first", "http://example/second"]
 
 
 # ---------------------------------------------------------------------------

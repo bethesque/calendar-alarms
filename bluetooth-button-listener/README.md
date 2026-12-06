@@ -28,13 +28,14 @@ source .venv/bin/activate
 Create `config.yaml`:
 
 ```yaml
-button_mac_address: "2A29D152-F572-30A8-DADA-ADAC88736594"
-single_click_endpoint: "http://0.0.0.0:8080/audio/stop"
-double_click_endpoint:
-long_click_endpoint:
-service_uuid: "0000fcd2-0000-1000-8000-00805f9b34fb" # optional
+buttons:
+  - mac_address: "2A29D152-F572-30A8-DADA-ADAC88736594"
+    single_click_endpoint: "http://0.0.0.0:8080/audio/stop"
+    double_click_endpoint:
+    long_click_endpoint:
+    service_uuid: "0000fcd2-0000-1000-8000-00805f9b34fb" # optional
+    battery_level_report_url: "http://homeassistant.local:8123/api/webhook/my-button-battery-level" # optional
 capture_path: payloads.jsonl # optional
-hass_url: "http://homeassistant.local:8123" # optional
 log_level: info
 bleak_log_level: warning
 http_log_level: 0 # 0 for disabled or 1 for enabled
