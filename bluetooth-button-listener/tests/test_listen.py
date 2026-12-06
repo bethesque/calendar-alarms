@@ -152,7 +152,9 @@ HASS_URL = "http://homeassistant.local"
 
 CONFIG = Configuration(
     service_uuid=SERVICE_UUID,
-    endpoints=ENDPOINTS,
+    single_click_endpoint=ENDPOINTS[1],
+    double_click_endpoint=ENDPOINTS[2],
+    long_click_endpoint=ENDPOINTS[4],
     hass_url=HASS_URL,
     button_mac_address=MAC,
     capture_path=None

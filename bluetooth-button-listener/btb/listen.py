@@ -3,26 +3,15 @@ import time
 import logging
 import requests
 import argparse
-import os
 import json
 import socket
 from functools import partial
 import http.client
 from dataclasses import dataclass
 from bleak import BleakScanner
-
-# Configure app logging
-logging.basicConfig(
-    level=getattr(logging, os.getenv("LOG_LEVEL", "INFO").upper(), logging.INFO),
-    format="%(asctime)s %(levelname)s %(message)s",
-)
-
-# Configure Bleak logging
-bleak_logger = logging.getLogger("bleak")
-bleak_logger.setLevel(getattr(logging, os.getenv("BLEAK_LOG_LEVEL", "INFO").upper(), logging.INFO))
-
-# Configure HTTP logging
-http.client.HTTPConnection.debuglevel = int(os.getenv("HTTP_LOG_LEVEL", "0") or 0)  # 0: disabled, 1: enabled
+import yaml
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings
 
 # Think this is the same for all Shelly Blu 1 buttons
 DEFAULT_SERVICE_UUID = "0000fcd2-0000-1000-8000-00805f9b34fb"
@@ -43,6 +32,7 @@ BATTERY_LEVEL_ID = 0x01
 # BTHome v2 object id -> value byte-length, per bthome.io/format and Shelly's
 # own BLU decoder scripts. Extend this if new object ids show up in logs.
 
+
 @dataclass(frozen=True)
 class ShellyObject:
     id: int
@@ -59,13 +49,31 @@ OBJECTS = [
 
 BTHOME_OBJECT_LENGTHS = {obj.id: obj for obj in OBJECTS}
 
-@dataclass(frozen=True)
-class Configuration:
-    service_uuid: str | None
-    button_mac_address: str | None
-    endpoints: dict
-    capture_path: str | None
-    hass_url: str | None
+class Configuration(BaseSettings):
+    button_mac_address: str
+    service_uuid: str = Field(default=DEFAULT_SERVICE_UUID)
+    single_click_endpoint: str | None = None
+    double_click_endpoint: str | None = None
+    long_click_endpoint: str | None = None
+    capture_path: str | None = None
+    hass_url: str | None = None
+    log_level: str = Field(default="info")
+    bleak_log_level: str = Field(default="info")
+    http_log_level: int = Field(default=0)
+
+    @property
+    def endpoints(self) -> dict:
+        return {
+            1: self.single_click_endpoint,
+            2: self.double_click_endpoint,
+            4: self.long_click_endpoint,
+        }
+
+    @model_validator(mode="after")
+    def _require_an_endpoint(self):
+        if all(value is None for value in self.endpoints.values()):
+            raise ValueError("At least one of single_click_endpoint, double_click_endpoint or long_click_endpoint is required")
+        return self
 
 def parse_bthome(payload):
     """
@@ -260,73 +268,31 @@ def callback(config: Configuration, device, advertisement_data):
 
 
 def parse_arguments():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Bluetooth button listener")
 
     parser.add_argument(
-        "--button-mac-address",
-        help="The Service UUID of the bluetooth button to listen to.",
-    )
-
-    parser.add_argument(
-        "--service-uuid",
-        help="The Service UUID of the bluetooth button to listen to.",
-    )
-
-    parser.add_argument(
-        "--single-click-endpoint",
-        help="The endpoint to send an HTTP request to on receiving a single click",
-    )
-
-    parser.add_argument(
-        "--double-click-endpoint",
-        help="The endpoint to send an HTTP request to on receiving a double click",
-    )
-
-    parser.add_argument(
-        "--long-click-endpoint",
-        help="The endpoint to send an HTTP request to on receiving a long click",
-    )
-
-    parser.add_argument(
-        "--capture-payloads",
-        help="Optional path to a JSONL file. Every matching advertisement's "
-             "raw payload is appended here (mac, name, rssi, payload_hex, "
-             "timestamp) so it can be fed into the test suite later.",
-    )
-
-    parser.add_argument(
-        "--hass-url",
-        help="Home assistant URL"
+        "--conf",
+        default="config.yaml",
     )
 
     args = parser.parse_args()
 
-    return Configuration(
-        service_uuid=args.service_uuid or os.getenv("SERVICE_UUID", DEFAULT_SERVICE_UUID),
-        button_mac_address = args.button_mac_address or os.getenv("BUTTON_MAC_ADDRESS"),
-        capture_path = args.capture_payloads or os.getenv("CAPTURE_PAYLOADS"),
-        hass_url = args.hass_url or os.getenv("HASS_URL"),
-        endpoints = {
-            1: args.single_click_endpoint or os.getenv("SINGLE_CLICK_ENDPOINT"),
-            2: args.double_click_endpoint or os.getenv("DOUBLE_CLICK_ENDPOINT"),
-            4: args.long_click_endpoint or os.getenv("LONG_CLICK_ENDPOINT")
-        }
+    with open(args.conf) as f:
+        return Configuration(**yaml.safe_load(f))
+
+
+def configure_logging(config: Configuration):
+    logging.basicConfig(
+        level=getattr(logging, config.log_level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(message)s",
     )
+    logging.getLogger("bleak").setLevel(getattr(logging, config.bleak_log_level.upper(), logging.INFO))
+    http.client.HTTPConnection.debuglevel = config.http_log_level
 
-
-
-def validate_arguments(config: Configuration):
-    if config.button_mac_address is None:
-        print("Must provide --button-mac-address or env BUTTON_MAC_ADDRESS")
-        exit(1)
-
-    if all(value is None for value in config.endpoints.values()):
-        print("A --single-click-endpoint or env SINGLE_CLICK_ENDPOINT, --double-click--endpoint or DOUBLE_CLICK_ENDPOINT, or --long-click-endpoint or LONG_CLICK_ENDPOINT is required")
-        exit(1)
 
 async def main():
     config = parse_arguments()
-    validate_arguments(config)
+    configure_logging(config)
 
     callback_partial = partial(callback, config)
     logging.info(f"Listening for button {config.button_mac_address} with service {config.service_uuid}, endpoints: {config.endpoints}")

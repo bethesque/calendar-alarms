@@ -25,21 +25,24 @@ source .venv/bin/activate
 .venv/bin/pip install . # this will take about 30 minutes
 ```
 
-Environment variables:
+Create `config.yaml`:
 
-```
-BUTTON_MAC_ADDRESS="2A29D152-F572-30A8-DADA-ADAC88736594"
-SINGLE_CLICK_ENDPOINT="http://0.0.0.0:8080/audio/stop"
-DOUBLE_CLICK_ENDPOINT=
-LONG_CLICK_ENDPOINT=
-LOG_LEVEL=info
-BLEAK_LOG_LEVEL=warning
-HTTP_LOG_LEVEL=0 # 0 for disabled or 1 for enabled
+```yaml
+button_mac_address: "2A29D152-F572-30A8-DADA-ADAC88736594"
+single_click_endpoint: "http://0.0.0.0:8080/audio/stop"
+double_click_endpoint:
+long_click_endpoint:
+service_uuid: "0000fcd2-0000-1000-8000-00805f9b34fb" # optional
+capture_path: payloads.jsonl # optional
+hass_url: "http://homeassistant.local:8123" # optional
+log_level: info
+bleak_log_level: warning
+http_log_level: 0 # 0 for disabled or 1 for enabled
 ```
 
 Start listening:
 ```
-.venv/bin/python btb/listen.py
+.venv/bin/python btb/listen.py --conf config.yaml
 ```
 
 ## Building the wheel

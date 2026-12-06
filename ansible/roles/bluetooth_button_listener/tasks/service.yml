@@ -1,12 +1,12 @@
-- name: Add .env file
+- name: Add config file
   ansible.builtin.template:
-    src: .env.j2
-    dest: "{{ bbl_root }}/.env"
+    src: config.yaml.j2
+    dest: "{{ bbl_root }}/config.yaml"
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
     mode: "0755"
   tags:
-    - env
+    - config
   notify:
     - restart bluetooth-button-listener.service
 

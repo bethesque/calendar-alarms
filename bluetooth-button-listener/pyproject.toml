@@ -11,6 +11,9 @@ description = "Handles clicks from a Shelly BLU Tough 1 to control audio playing
 dependencies = [
     "bleak==3.0.2",
     "requests==2.33.1",
+    "pydantic==2.14.1",
+    "pydantic-settings==2.14.2",
+    "pyyaml",
 ]
 requires-python = ">=3.8"
 
