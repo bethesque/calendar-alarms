@@ -74,6 +74,8 @@ def play_notifications(notification_files: NotificationFiles, scene: SceneProtoc
         snapserver_manager.set_volumes("alarm")
         _play_event_alarm(alarms_file.path, mpd_settings)
 
+    scene.__class__.restore_after_alarm()
+
 def _play_event_announcement(announcements_file, mpd_settings):
     with mpd_connection(mpd_settings) as mpd:
         logger.info(f"Playing announcements {announcements_file}")
