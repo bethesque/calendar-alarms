@@ -6,6 +6,7 @@ After=network-online.target
 ExecStartPre=/usr/bin/bash -c 'until bluetoothctl show; do sleep 2; done'
 WorkingDirectory={{ bbl_root }}
 ExecStart={{ bbl_root }}/script/listen.sh
+Environment=PYTHONUNBUFFERED=1
 
 SyslogIdentifier=bluetooth-button-listener
 Restart=always

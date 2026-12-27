@@ -1,15 +1,3 @@
-- name: Add config file
-  ansible.builtin.template:
-    src: config.yaml.j2
-    dest: "{{ bbl_root }}/config.yaml"
-    owner: "{{ ansible_user }}"
-    group: "{{ ansible_user }}"
-    mode: "0755"
-  tags:
-    - config
-  notify:
-    - restart bluetooth-button-listener.service
-
 # Logs can be viewed with `journalctl SYSLOG_IDENTIFIER=bluetooth-button-listener`
 - name: Install service
   ansible.builtin.template:
@@ -20,3 +8,4 @@
     mode: "0644"
   notify:
     - reload user systemd daemon
+    - restart bluetooth-button-listener.service
