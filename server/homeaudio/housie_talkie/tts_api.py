@@ -1,10 +1,15 @@
+import logging
 from threading import Thread
 from typing import Optional, List
 from fastapi import APIRouter, HTTPException
 from fastapi import Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from homeaudio.housie_talkie.core import play_tts_announcement, list_sound_effects, TtsAnnouncementRequest
 from homeaudio.audio.scene import scene_for_env
+from homeaudio.audio.settings import MainSettings
+
+logger = logging.getLogger(__name__)
 
 class HttpAnnouncementRequest(BaseModel):
     message: Optional[str] = None
@@ -41,6 +46,9 @@ class TtsRoutes:
         sound_effect = (payload.sound_effect if payload else None) or sound_effect
         players = (payload.players if payload and payload.players is not None else None) or players
 
+        if not MainSettings().enabled:
+            logger.info(f"Home audio is disabled in main settings; not playing TTS announcement: {message}")
+            return JSONResponse(status_code=503, content={"detail": "Home audio is disabled"})
 
         if not message:
             raise HTTPException(

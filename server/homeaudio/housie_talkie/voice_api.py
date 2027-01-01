@@ -3,11 +3,12 @@ import os
 import threading
 from pathlib import Path
 from fastapi import APIRouter, File, Form, UploadFile
+from fastapi.responses import JSONResponse
 from homeaudio.audio.scene import scene_for_env
 from homeaudio.audio.snapserver import Client
 from homeaudio.housie_talkie.voice import play_audio_file_as_announcement
 from homeaudio.housie_talkie.core import VoiceAnnouncementRequest, list_clients, list_sound_effects
-from homeaudio.audio.settings import SnapcastSettings, SnapclientConfig
+from homeaudio.audio.settings import MainSettings, SnapcastSettings, SnapclientConfig
 from homeaudio.env import SNAPCAST_ENABLED
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,12 @@ class ClientJson:
             "display_name": self.client_config.display_name if self.client_config else self.client.name,
             "connected": self.client.connected
         }
+
+def disabled_response() -> JSONResponse | None:
+    if MainSettings().enabled:
+        return None
+    logger.info("Home audio is disabled in main settings; not playing voice announcement")
+    return JSONResponse(status_code=503, content={"detail": "Home audio is disabled"})
 
 def ensure_list_or_none(x) -> list | None:
     if isinstance(x, list):
@@ -68,6 +75,9 @@ class VoiceRoutes:
         sound_effect: str | None = Form(None),
         players: list[str] | None = Form(None),
     ):
+        if response := disabled_response():
+            return response
+
         filename = audio.filename or "recording.m4a"
         audio_file_path = os.path.join(
             "/tmp",
@@ -123,6 +133,9 @@ class VoiceRoutes:
         sound_effect: str | None = Form(None),
         players: list[str] | None = Form(None),
     ):
+        if response := disabled_response():
+            return response
+
         audio_file_path = str(Path(__file__).resolve().parent.joinpath("audio").joinpath("test_recording.m4a"))
         players_list = ensure_list_or_none(players)
 
